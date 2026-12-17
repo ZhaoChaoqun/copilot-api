@@ -188,6 +188,7 @@
 - **`useCopilotResponsesImageUploads`** 默认为 `false`。在桌面端 **高级配置 → 请求设置** 中打开 **Copilot Responses 图片附件上传** 后，GitHub Copilot Responses 只会上传最近一轮用户消息及其后续工具结果中受支持的 Base64 图片（单图解码后不超过 15 MiB）。已上传的工具图片作为 `user` 消息发送，工具结果保留。更早的图片在后续轮次或 WebSocket 重连时复用缓存链接，未命中缓存则保持内联。与 `useCopilotChatImageUploads` 共用相同的 GitHub OAuth token（`gho_*`）、节点支持、SQLite 附件缓存与内联回退规则。
 
 - **`responsesImageSoftLimit`** 正整数，默认为 `45`。GitHub Copilot Responses 普通请求的输入图片总数达到该值时，网关会在本地拦截，计入历史消息和工具输出中的图片。设为 `52` 时本地最多放行 51 张。以 `compaction_trigger` 结尾的请求除外，上游限制仍然生效。
+- **`responsesImageRecompression`** 默认关闭。设为 `{ "enabled": true }` 后，GitHub Copilot Responses 请求中不小于 `minBytes`（默认 `300000`）的内联 PNG、JPEG 和 WebP 输入图片，会按比例缩放到 `maxDimension` 像素以内（默认 `1600`），再以 `jpegQuality`（默认 `80`）重新编码为 JPEG，历史消息和工具输出中的图片也包括在内。这样大量截图的会话（例如 Codex 频繁截取浏览器画面的线程）不会超过 Copilot Responses WebSocket 的 16 MiB 上限。输出只取决于图片本身和这些参数，所以重放历史时字节完全相同，不影响提示缓存。带透明度的图片、动图、通过文件引用的图片，以及压缩后缩小不到 10% 的图片保持原样。压缩发生在图片附件上传和图片数量阈值检查之前。
 
 - **useResponsesApiWebSocket：** 当为 `true` 时，Copilot Responses 请求会对声明了 `ws:/responses` 的模型使用 WebSocket；仅声明 `/responses` 的模型使用 HTTP。内置 `codex` provider 的流式 Responses 请求只要启用了该配置就会使用 WebSocket，非流式 Codex 请求始终使用 HTTP。设为 `false` 后，Copilot 会在所选模型声明了 `/responses` 时使用 HTTP，Codex 的流式 Responses 请求也会改走 HTTP。Copilot 请求以 `compaction_trigger` 结尾、待发送的 WebSocket 消息超过 16 MiB、模型支持 HTTP 且全量请求体不超过 32 MiB 时，可在发送 WebSocket 消息前改走 HTTP。默认值为 `true`。如果代理、VPN 或网络会阻断或干扰 WebSocket 流量，请关闭该配置或切换网络。
 

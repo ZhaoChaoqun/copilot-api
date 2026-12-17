@@ -8,6 +8,7 @@ import {
   getAlphaSearchModel,
   getMessageApiWebSearchModel,
   getOpencodeModelContextWindow,
+  getResponsesImageRecompression,
   getResponsesImageSoftLimit,
   invalidateConfigCache,
   mergeConfigWithDefaults,
@@ -191,6 +192,44 @@ test.each([
     )
     reloadConfig()
     expect(getResponsesImageSoftLimit()).toBe(expected)
+  },
+)
+
+test.each([
+  { configured: undefined, expected: null },
+  { configured: { enabled: false, minBytes: 1 }, expected: null },
+  {
+    configured: { enabled: true },
+    expected: { minBytes: 300_000, maxDimension: 1600, jpegQuality: 80 },
+  },
+  {
+    configured: {
+      enabled: true,
+      minBytes: 1000,
+      maxDimension: 1024,
+      jpegQuality: 70,
+    },
+    expected: { minBytes: 1000, maxDimension: 1024, jpegQuality: 70 },
+  },
+  {
+    configured: {
+      enabled: true,
+      minBytes: 0,
+      maxDimension: -1,
+      jpegQuality: 200,
+    },
+    expected: { minBytes: 300_000, maxDimension: 1600, jpegQuality: 100 },
+  },
+])(
+  "reads the Responses image recompression settings %j",
+  ({ configured, expected }) => {
+    const configPath = useTempConfigPath()
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({ responsesImageRecompression: configured }),
+    )
+    reloadConfig()
+    expect(getResponsesImageRecompression()).toEqual(expected)
   },
 )
 

@@ -313,7 +313,7 @@ const sanitizeInputImages = (
   return count
 }
 
-const collectInputImages = (
+export const collectInputImages = (
   input: Array<ResponseInputItem>,
   images: Array<ResponseInputImage> = [],
 ): Array<ResponseInputImage> => {

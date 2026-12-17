@@ -220,6 +220,14 @@ export const appConfigSchema = z
     useCopilotChatImageUploads: z.boolean().optional(),
     useCopilotResponsesImageUploads: z.boolean().optional(),
     responsesImageSoftLimit: positiveInteger.optional(),
+    responsesImageRecompression: z
+      .looseObject({
+        enabled: z.boolean().optional(),
+        minBytes: positiveInteger.optional(),
+        maxDimension: positiveInteger.optional(),
+        jpegQuality: z.number().int().min(1).max(100).optional(),
+      })
+      .optional(),
     codexMultiAgentV1: z.boolean().optional(),
     noEncryptedOutputModels: z.array(nonEmptyString).optional(),
     upstreamTransport: z

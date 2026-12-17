@@ -25,6 +25,13 @@ export interface ContextManagementConfig {
   responses?: boolean
 }
 
+export interface ResponsesImageRecompressionConfig {
+  enabled?: boolean
+  minBytes?: number
+  maxDimension?: number
+  jpegQuality?: number
+}
+
 export interface UpstreamTransportConfig {
   codexCatalogTimeoutMs?: number
   headersTimeoutMs?: number
@@ -138,6 +145,7 @@ export interface AppConfig {
   useCopilotChatImageUploads?: boolean
   useCopilotResponsesImageUploads?: boolean
   responsesImageSoftLimit?: number
+  responsesImageRecompression?: ResponsesImageRecompressionConfig
   codexMultiAgentV1?: boolean
   // Copilot model IDs that must not request output.encrypted_content.
   noEncryptedOutputModels?: Array<string>

@@ -75,6 +75,7 @@
     "gpt-tokenizer": "^3.0.1",
     "hono": "^4.13.11",
     "proxy-from-env": "^1.1.0",
+    "sharp": "0.35.6",
     "srvx": "^0.11.15",
     "stream-chain": "^4.4.1",
     "stream-json": "^3.8.0",

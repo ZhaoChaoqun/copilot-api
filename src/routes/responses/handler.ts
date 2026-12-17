@@ -3,6 +3,7 @@ import type { Context } from "hono"
 import { streamSSE } from "hono/streaming"
 
 import {
+  getResponsesImageRecompression,
   getResponsesImageSoftLimit,
   isResponsesApiWebSearchEnabled as isConfiguredResponsesApiWebSearchEnabled,
   resolveMappedModelTargets,
@@ -57,6 +58,7 @@ import {
   createCopilotResponsesSseMessage,
   createStreamIdTracker,
 } from "./stream-id-sync"
+import { recompressLargeInputImages } from "./image-recompression"
 import { getCodexTaskTitleModel } from "./task-title"
 import {
   applyDefaultReasoningSummary,
@@ -82,8 +84,10 @@ const logger = createHandlerLogger("responses-handler")
 export const responsesHandlerDependencies = {
   createResponses: createCopilotResponses,
   findEndpointModel,
+  getResponsesImageRecompression,
   getResponsesImageSoftLimit,
   isResponsesApiWebSearchEnabled: isConfiguredResponsesApiWebSearchEnabled,
+  recompressLargeInputImages,
   resolveMappedModelTargets,
 }
 
@@ -266,6 +270,8 @@ const handleResponsesForTarget = async (
     removeWebSearchTool(payload)
   }
 
+  await recompressInputImages(payload)
+
   const sanitizedImageCount = sanitizeOversizedInputImages(
     payload,
     selectedModel?.capabilities.limits.vision?.max_prompt_image_size,
@@ -430,6 +436,22 @@ const isStreamingRequested = (payload: ResponsesPayload): boolean =>
   Boolean(payload.stream)
 
 // Leave room for clients such as Codex to compact the same image history.
+const recompressInputImages = async (
+  payload: ResponsesPayload,
+): Promise<void> => {
+  const options = responsesHandlerDependencies.getResponsesImageRecompression()
+  if (!options) return
+  const result = await responsesHandlerDependencies.recompressLargeInputImages(
+    payload,
+    options,
+  )
+  if (!result.recompressed) return
+  const savedMiB = (result.savedBytes / (1024 * 1024)).toFixed(1)
+  const message = `Recompressed ${result.recompressed} large input image(s) (${result.encoded} newly encoded), saving ${savedMiB} MiB before forwarding to Copilot Responses`
+  if (result.encoded > 0) logger.info(message)
+  else logger.debug(message)
+}
+
 const getInputImageLimitMessage = (
   payload: ResponsesPayload,
 ): string | undefined => {

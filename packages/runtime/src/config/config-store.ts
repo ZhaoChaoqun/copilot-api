@@ -551,6 +551,40 @@ export function getTokenUsageRetentionDays(
   return resolveTokenUsageRetentionDays(config.tokenUsageRetentionDays)
 }
 
+export interface ResolvedResponsesImageRecompression {
+  minBytes: number
+  maxDimension: number
+  jpegQuality: number
+}
+
+// Screenshot-sized PNGs above this size dominate Copilot's 16 MiB WebSocket cap.
+const defaultResponsesImageRecompression: ResolvedResponsesImageRecompression =
+  {
+    minBytes: 300_000,
+    maxDimension: 1600,
+    jpegQuality: 80,
+  }
+
+export function getResponsesImageRecompression(): ResolvedResponsesImageRecompression | null {
+  const configured = getConfig().responsesImageRecompression
+  if (configured?.enabled !== true) return null
+  const quality = positiveIntegerOrDefault(
+    configured.jpegQuality,
+    defaultResponsesImageRecompression.jpegQuality,
+  )
+  return {
+    minBytes: positiveIntegerOrDefault(
+      configured.minBytes,
+      defaultResponsesImageRecompression.minBytes,
+    ),
+    maxDimension: positiveIntegerOrDefault(
+      configured.maxDimension,
+      defaultResponsesImageRecompression.maxDimension,
+    ),
+    jpegQuality: Math.min(quality, 100),
+  }
+}
+
 export function getResponsesImageSoftLimit(): number {
   const limit =
     getConfig().responsesImageSoftLimit ?? defaultResponsesImageSoftLimit
