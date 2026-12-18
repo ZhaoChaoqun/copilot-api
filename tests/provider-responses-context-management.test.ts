@@ -1577,3 +1577,51 @@ const createJsonResponsesResponse = (model: string): Response =>
   new Response(JSON.stringify(createResponsesResult(model)), {
     headers: { "content-type": "application/json" },
   })
+
+describe("provider Responses image recompression", () => {
+  test("recompresses input images before forwarding to a provider", async () => {
+    const original = "data:image/png;base64,original-screenshot"
+    const recompressed = "data:image/jpeg;base64,recompressed"
+    responsesHandlerDependencies.getResponsesImageRecompression = () => ({
+      minBytes: 1,
+      maxDimension: 1600,
+      jpegQuality: 80,
+    })
+    responsesHandlerDependencies.recompressLargeInputImages = (payload) => {
+      for (const item of payload.input as Array<{
+        output?: Array<{ image_url?: string }>
+      }>) {
+        for (const part of item.output ?? []) part.image_url = recompressed
+      }
+      return Promise.resolve({ recompressed: 1, encoded: 1, savedBytes: 1 })
+    }
+    const payload = {
+      model: "openai/gpt-test",
+      input: [
+        {
+          type: "custom_tool_call",
+          call_id: "call_1",
+          name: "exec",
+          input: "look()",
+        },
+        {
+          type: "custom_tool_call_output",
+          call_id: "call_1",
+          output: [{ type: "input_image", image_url: original }],
+        },
+      ],
+    } as unknown as ResponsesPayload
+
+    const response = await createApp().request("/v1/responses", {
+      body: JSON.stringify(payload),
+      headers: { "content-type": "application/json" },
+      method: "POST",
+    })
+
+    expect(response.status).toBe(200)
+    const [, init] = fetchMock.mock.calls[0]
+    const body = JSON.stringify(parseJsonRequestBody(init?.body))
+    expect(body).toContain(recompressed)
+    expect(body).not.toContain(original)
+  })
+})

@@ -128,6 +128,10 @@ const handleResponsesForTarget = async (
     )
   }
 
+  // Provider gateways have their own body limits (for example 12 MiB), so
+  // recompress before routing to either a provider or Copilot.
+  await recompressInputImages(payload)
+
   const providerModelAlias = await resolveConfiguredProviderModelAlias(
     payload.model,
     providerResponsesHandlerDependencies.resolveProviderConfig,
@@ -269,8 +273,6 @@ const handleResponsesForTarget = async (
   if (!responsesHandlerDependencies.isResponsesApiWebSearchEnabled()) {
     removeWebSearchTool(payload)
   }
-
-  await recompressInputImages(payload)
 
   const sanitizedImageCount = sanitizeOversizedInputImages(
     payload,
@@ -447,7 +449,7 @@ const recompressInputImages = async (
   )
   if (!result.recompressed) return
   const savedMiB = (result.savedBytes / (1024 * 1024)).toFixed(1)
-  const message = `Recompressed ${result.recompressed} large input image(s) (${result.encoded} newly encoded), saving ${savedMiB} MiB before forwarding to Copilot Responses`
+  const message = `Recompressed ${result.recompressed} large input image(s) (${result.encoded} newly encoded), saving ${savedMiB} MiB before forwarding Responses input`
   if (result.encoded > 0) logger.info(message)
   else logger.debug(message)
 }
