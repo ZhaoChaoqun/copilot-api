@@ -84,6 +84,7 @@ export interface ProviderConfig {
   pricingCurrency?: string
   models?: Record<string, ModelConfig>
   agentsModels?: Array<string>
+  dropAnthropicBetas?: Array<string>
 }
 
 export interface ResolvedProviderConfig {
@@ -100,6 +101,7 @@ export interface ResolvedProviderConfig {
   pricingCurrency?: string
   models?: Record<string, ModelConfig>
   agentsModels?: Array<string>
+  dropAnthropicBetas?: Array<string>
 }
 
 export type BuiltinProviderInputModality = "text" | "image"

@@ -264,6 +264,9 @@ export function getProviderConfig(name: string): ResolvedProviderConfig | null {
     pricingCurrency: normalizePricingCurrency(provider.pricingCurrency),
     models: provider.models,
     agentsModels: provider.agentsModels,
+    ...(provider.dropAnthropicBetas?.length ?
+      { dropAnthropicBetas: provider.dropAnthropicBetas }
+    : {}),
   }
 }
 

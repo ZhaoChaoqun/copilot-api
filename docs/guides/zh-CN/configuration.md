@@ -75,6 +75,7 @@
   - `enabled`：可选，若省略则默认为 `true`。
   - `agentsModels`：决定 Codex、Claude Code、DeepSeek 和 OpenCode 的模型列表里显示哪些模型。填写模型服务原本的模型 ID；不填写时自动发现，填写 `[]` 时隐藏该服务的所有模型。无需添加 `my-claude-`、`[1m]` 或网关 provider 前缀。显式名单覆盖 Codex 默认排除规则，但 Codex、Claude 和 DeepSeek 始终排除仅输出图片的模型，显式选择也不会展示。OpenCode 仍可发现仅输出图片的模型；使用显式名单时需加入原始模型 ID，例如在 `codex` 下加入 `gpt-image-2`。该配置不限制模型调用，也不影响桌面端 Dashboard 和网页端使用的普通聚合目录。
     旧 `codexModels` 名单会在启动或保存配置时迁移为 `agentsModels`。若同时存在两个字段，以 `agentsModels` 为准（包括空数组），旧字段会从磁盘配置中移除。
+  - `dropAnthropicBetas`（可选）：仅用于 `anthropic` 类型的 provider。转发前从 `anthropic-beta` 请求头里删除这些值，适用于遇到不支持的 beta 会直接返回 HTTP 400、而不是忽略的网关。例如 `["advisor-tool-2026-03-01"]`。
   - `baseUrl`：模型服务的基础地址，不要带具体接口路径。Anthropic provider 不要带 `/v1/messages`；OpenAI 兼容 provider 不要带 `/v1/chat/completions`；OpenAI Responses provider 不要带 `/v1/responses`。Google provider 可使用 `https://generativelanguage.googleapis.com`，或以 `/v1beta`、`/v1`、`/v1alpha` 结尾的基础地址；未指定版本时默认追加 `/v1beta`。
   - `modelsDevProviderId`：可选，通过自定义授权选择 models.dev provider 时写入。此时 `baseUrl` 为 models.dev 提供的 API URL（也可编辑），网关直接追加 `/messages`、`/chat/completions` 或 `/responses`。缓存目录中的模型级协议和 USD 价格元数据在可用时生效；仅当 `baseUrl` 与目录中的 provider API URL 一致时，才应用模型级 API URL 覆盖。显式配置的 `models.<id>.pricing` 优先。对于手动填写的非 Google provider，网关会复用地址末尾已有的 `/v1`，或在接口名之前补上 `/v1`。Google provider 使用原生 `/models/{model}:generateContent` 或 `:streamGenerateContent` 端点。
   - `apiKey`：模型服务的 API Key。普通 provider 需要填写（除非 `apiKeys` 已提供至少一个有效 Key）；使用 `azure-entra`，或通过 OAuth 登录的内置 `codex`、`xai` provider 不需要填写。支持明文 Key 或 `env:VAR_NAME` 引用进程环境变量（格式无效或环境变量未设置/为空时会记录警告并跳过）。

@@ -135,6 +135,7 @@ const providerSchema = z.looseObject({
   accountStrategy: providerAccountStrategySchema.optional(),
   pricingCurrency: z.string().optional(),
   agentsModels: z.array(z.string()).optional(),
+  dropAnthropicBetas: z.array(z.string()).optional(),
   models: z.record(z.string(), modelSchema).optional(),
 })
 

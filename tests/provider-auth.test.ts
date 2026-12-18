@@ -88,6 +88,29 @@ describe("buildProviderUpstreamHeaders", () => {
     expect(headers["anthropic-version"]).toBe("2023-06-01")
     expect(headers["x-api-key"]).toBe("provider-key")
   })
+
+  test("drops configured Anthropic betas and keeps the rest", () => {
+    const config = createProviderConfig({
+      dropAnthropicBetas: [
+        "advisor-tool-2026-03-01",
+        "fallback-credit-2026-06-01",
+      ],
+    })
+    const kept = buildProviderUpstreamHeaders(
+      config,
+      new Headers({
+        "anthropic-beta":
+          "advisor-tool-2026-03-01, effort-2025-11-24,fallback-credit-2026-06-01",
+      }),
+    )
+    const onlyDropped = buildProviderUpstreamHeaders(
+      config,
+      new Headers({ "anthropic-beta": "advisor-tool-2026-03-01" }),
+    )
+
+    expect(kept["anthropic-beta"]).toBe("effort-2025-11-24")
+    expect(onlyDropped).not.toHaveProperty("anthropic-beta")
+  })
 })
 
 describe("resolveProviderAuthType", () => {

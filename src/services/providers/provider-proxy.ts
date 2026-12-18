@@ -139,7 +139,30 @@ export function buildProviderUpstreamHeaders(
     }
   }
 
+  const beta = withoutAnthropicBetas(
+    headers["anthropic-beta"],
+    providerConfig.dropAnthropicBetas,
+  )
+  if (beta) headers["anthropic-beta"] = beta
+  else delete headers["anthropic-beta"]
+
   return headers
+}
+
+// Some Anthropic-compatible gateways reject unknown betas instead of ignoring them.
+function withoutAnthropicBetas(
+  header: string | undefined,
+  dropped: Array<string> | undefined,
+): string | undefined {
+  if (!header || !dropped?.length) return header
+  const blocked = new Set(dropped.map((value) => value.trim()))
+  return (
+    header
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value && !blocked.has(value))
+      .join(",") || undefined
+  )
 }
 
 export const resolveOpencodeMessagesSession = (): string | undefined => {
