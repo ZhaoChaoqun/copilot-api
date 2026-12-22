@@ -20,6 +20,7 @@ import {
   requestContext,
   type RequestContext,
 } from "@copilot-api/runtime/http/request-context-store"
+import { isOpencodeOauthApp } from "@copilot-api/runtime/providers/api-config"
 import { state, type State } from "@copilot-api/runtime/state"
 import {
   getRefreshDeadlineMs,
@@ -39,6 +40,9 @@ import {
   cacheVsCodeDeviceId,
 } from "~/services/vscode-env"
 
+const AUTH_RETRY_COOLDOWN_MS = 10_000
+const MODELS_REFRESH_INTERVAL_MS = 30 * 60_000
+
 const requestRuntimes = new WeakMap<
   RequestContext,
   { targetKey: string | undefined; pending: Promise<State> }
@@ -47,6 +51,21 @@ const accountRuntimes = new Map<
   string,
   { token: string; refreshAt: number; ready: Promise<State> }
 >()
+const inFlightTokenRefreshes = new Map<string, Promise<State | undefined>>()
+const lastAuthRefreshAt = new Map<string, number>()
+
+export const copilotRuntimeDependencies = {
+  now: () => Date.now(),
+  setupCopilotToken,
+}
+
+export const isCopilotAuthRetryStatus = (status: number): boolean =>
+  status === 401 || status === 403
+
+export function clearCopilotAuthRefreshStateForTests(): void {
+  inFlightTokenRefreshes.clear()
+  lastAuthRefreshAt.clear()
+}
 
 export async function getCopilotQuotaCredential(model?: string) {
   const accountId = await getRequestOAuthSessionAccount("github-copilot")
@@ -185,7 +204,9 @@ export async function prepareCopilotRuntime(
   await logUser(undefined, runtime)
   const refreshIn = await setupCopilotToken(undefined, runtime)
   const models = filterCopilotModels(
-    await getModels(runtime, AbortSignal.timeout(15_000)),
+    await getModels(runtime, AbortSignal.timeout(15_000), {
+      allowAuthRefresh: false,
+    }),
   )
   return { runtime, refreshIn, models }
 }
@@ -215,4 +236,146 @@ export async function setupCopilotRuntime(
   source: NonNullable<State["githubTokenSource"]>,
 ): Promise<void> {
   await applyCopilotRuntime(await prepareCopilotRuntime(githubToken, source))
+}
+
+interface RefreshTarget {
+  entry?: { token: string; refreshAt: number; ready: Promise<State> }
+  refreshKey: string
+  runtime: State
+}
+
+async function resolveRefreshTarget(
+  failedRuntime: State,
+): Promise<RefreshTarget | undefined> {
+  const githubToken = failedRuntime.githubToken
+  if (!githubToken) return undefined
+
+  const request = requestContext.getStore()
+  const accountId = request ? await getCopilotSessionAccount() : undefined
+  if (accountId) {
+    const entry = accountRuntimes.get(accountId)
+    if (entry?.token === githubToken) {
+      return {
+        entry,
+        refreshKey: `account:${accountId}:${githubToken}`,
+        runtime: await entry.ready,
+      }
+    }
+  }
+
+  if (state.githubToken === githubToken) {
+    return {
+      refreshKey: `state:${githubToken}`,
+      runtime: state,
+    }
+  }
+
+  if (!state.githubToken) {
+    return {
+      refreshKey: `direct:${githubToken}`,
+      runtime: failedRuntime,
+    }
+  }
+
+  return undefined
+}
+
+function updateRequestRuntime(runtime: State): State {
+  const snapshot = { ...runtime }
+  const request = requestContext.getStore()
+  if (request) {
+    request.copilotRuntime = snapshot
+  }
+  return snapshot
+}
+
+/**
+ * Refreshes the short-lived Copilot API token after an upstream 401/403.
+ * Concurrent callers share one token exchange and honor a short cooldown so
+ * permanent permission errors do not hammer GitHub.
+ */
+export async function refreshCopilotRequestToken(
+  failedRuntime: State,
+  options: { signal?: AbortSignal } = {},
+): Promise<State | undefined> {
+  const failedGithubToken = failedRuntime.githubToken
+  const failedCopilotToken = failedRuntime.copilotToken
+  if (
+    options.signal?.aborted
+    || !failedGithubToken
+    || !failedCopilotToken
+    || isOpencodeOauthApp()
+  ) {
+    return undefined
+  }
+
+  const target = await resolveRefreshTarget(failedRuntime)
+  if (!target || options.signal?.aborted) return undefined
+
+  if (
+    target.runtime.copilotToken
+    && target.runtime.copilotToken !== failedCopilotToken
+  ) {
+    return updateRequestRuntime(target.runtime)
+  }
+
+  const existing = inFlightTokenRefreshes.get(target.refreshKey)
+  if (existing) {
+    const refreshed = await existing
+    return !options.signal?.aborted && refreshed ?
+        updateRequestRuntime(refreshed)
+      : undefined
+  }
+
+  const nowMs = copilotRuntimeDependencies.now()
+  const lastRefreshMs = lastAuthRefreshAt.get(target.refreshKey) ?? -Infinity
+  if (nowMs - lastRefreshMs < AUTH_RETRY_COOLDOWN_MS) {
+    consola.debug(
+      "Skipping Copilot token auth refresh during cooldown after 401/403",
+    )
+    return undefined
+  }
+  lastAuthRefreshAt.set(target.refreshKey, nowMs)
+
+  const refreshPromise = (async (): Promise<State | undefined> => {
+    try {
+      consola.warn(
+        "Copilot upstream rejected token (401/403); refreshing Copilot token",
+      )
+      const refreshIn = await copilotRuntimeDependencies.setupCopilotToken(
+        undefined,
+        target.runtime,
+      )
+      if (target.entry) {
+        const modelsRefreshAt =
+          copilotRuntimeDependencies.now() + MODELS_REFRESH_INTERVAL_MS
+        target.entry.refreshAt =
+          refreshIn === undefined ? modelsRefreshAt : (
+            Math.min(getRefreshDeadlineMs(refreshIn), modelsRefreshAt)
+          )
+      }
+      if (
+        !target.runtime.copilotToken
+        || target.runtime.copilotToken === failedCopilotToken
+      ) {
+        return undefined
+      }
+      return { ...target.runtime }
+    } catch (error) {
+      consola.warn("Failed to refresh Copilot token after 401/403:", error)
+      return undefined
+    }
+  })()
+
+  inFlightTokenRefreshes.set(target.refreshKey, refreshPromise)
+  try {
+    const refreshed = await refreshPromise
+    return !options.signal?.aborted && refreshed ?
+        updateRequestRuntime(refreshed)
+      : undefined
+  } finally {
+    if (inFlightTokenRefreshes.get(target.refreshKey) === refreshPromise) {
+      inFlightTokenRefreshes.delete(target.refreshKey)
+    }
+  }
 }

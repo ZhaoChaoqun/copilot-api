@@ -25,7 +25,9 @@ import {
   setPluginRequestActualModel,
 } from "~/lib/http/request-context"
 import {
+  isCopilotAuthRetryStatus,
   observeCopilotHttpQuota,
+  refreshCopilotRequestToken,
   resolveCopilotRequestRuntime,
 } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
@@ -114,54 +116,69 @@ export const createMessages = async (
       : true
   }
 
-  const headers: Record<string, string> = {
-    ...copilotHeaders(runtime, options.requestId, enableVision),
-    "x-initiator": isInitiateRequest ? "user" : "agent",
-  }
-
-  prepareInteractionHeaders(
-    options.sessionId,
-    Boolean(options.subagentMarker),
-    headers,
-  )
-
-  prepareForCompact(headers, options.compactType)
-
   // align with vscode copilot extension anthropic-beta
   const anthropicBeta = buildAnthropicBetaHeader(
     anthropicBetaHeader,
     payload.thinking,
     payload.model,
   )
-  if (anthropicBeta) {
-    headers["anthropic-beta"] = anthropicBeta
-  }
-
-  if (isOpencodeOauthApp()) {
-    headers["anthropic-version"] = "2023-06-01"
-  } else if (requestContext.getStore()?.isClaudeCode) {
-    headers["anthropic-version"] =
-      options.anthropicVersionHeader ?? "2023-06-01"
-    prepareMessageProxyHeaders(headers, runtime)
+  const buildTarget = (activeRuntime: typeof runtime) => {
+    const targetHeaders: Record<string, string> = {
+      ...copilotHeaders(activeRuntime, options.requestId, enableVision),
+      "x-initiator": isInitiateRequest ? "user" : "agent",
+    }
+    prepareInteractionHeaders(
+      options.sessionId,
+      Boolean(options.subagentMarker),
+      targetHeaders,
+    )
+    prepareForCompact(targetHeaders, options.compactType)
+    if (anthropicBeta) {
+      targetHeaders["anthropic-beta"] = anthropicBeta
+    }
+    if (isOpencodeOauthApp()) {
+      targetHeaders["anthropic-version"] = "2023-06-01"
+    } else if (requestContext.getStore()?.isClaudeCode) {
+      targetHeaders["anthropic-version"] =
+        options.anthropicVersionHeader ?? "2023-06-01"
+      prepareMessageProxyHeaders(targetHeaders, activeRuntime)
+    }
+    return {
+      headers: targetHeaders,
+      url: `${copilotBaseUrl(activeRuntime)}/v1/messages`,
+    }
   }
 
   consola.log(`<-- model: ${payload.model}`)
 
   const transportConfig = getUpstreamTransportConfig()
+  const serializedBody = JSON.stringify(withoutMessagesSafeguards(payload))
   setPluginRequestActualModel(payload.model)
-  const response = await fetchUpstreamWithLifecycle(
-    `${copilotBaseUrl(runtime)}/v1/messages`,
-    {
-      method: "POST",
-      headers,
-      body: JSON.stringify(withoutMessagesSafeguards(payload)),
-    },
-    {
-      clientSignal: options.clientSignal,
-      headersTimeoutMs: transportConfig.headersTimeoutMs,
-      streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
-    },
-  )
+  const send = (target: { headers: Record<string, string>; url: string }) =>
+    fetchUpstreamWithLifecycle(
+      target.url,
+      {
+        method: "POST",
+        headers: target.headers,
+        body: serializedBody,
+      },
+      {
+        clientSignal: options.clientSignal,
+        headersTimeoutMs: transportConfig.headersTimeoutMs,
+        streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
+      },
+    )
+
+  let response = await send(buildTarget(runtime))
+  if (!response.ok && isCopilotAuthRetryStatus(response.status)) {
+    const refreshed = await refreshCopilotRequestToken(runtime, {
+      signal: options.clientSignal,
+    })
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {})
+      response = await send(buildTarget(refreshed))
+    }
+  }
 
   logCopilotRateLimits(response.headers)
 

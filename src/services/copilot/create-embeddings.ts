@@ -5,7 +5,9 @@ import {
 } from "@copilot-api/runtime/providers/api-config"
 import { HTTPError } from "~/lib/http/error"
 import {
+  isCopilotAuthRetryStatus,
   observeCopilotHttpQuota,
+  refreshCopilotRequestToken,
   resolveCopilotRequestRuntime,
 } from "~/services/copilot/runtime"
 import { setRequestUpstreamQuotaTarget } from "~/lib/providers/upstream-quota-cooldown"
@@ -16,11 +18,21 @@ export const createEmbeddings = async (payload: EmbeddingRequest) => {
   if (!runtime.copilotToken) throw new Error("Copilot token not found")
 
   setPluginRequestActualModel(payload.model, undefined, "embeddings")
-  const response = await fetch(`${copilotBaseUrl(runtime)}/embeddings`, {
-    method: "POST",
-    headers: copilotHeaders(runtime),
-    body: JSON.stringify(payload),
-  })
+  const send = (activeRuntime: typeof runtime) =>
+    fetch(`${copilotBaseUrl(activeRuntime)}/embeddings`, {
+      method: "POST",
+      headers: copilotHeaders(activeRuntime),
+      body: JSON.stringify(payload),
+    })
+
+  let response = await send(runtime)
+  if (!response.ok && isCopilotAuthRetryStatus(response.status)) {
+    const refreshed = await refreshCopilotRequestToken(runtime)
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {})
+      response = await send(refreshed)
+    }
+  }
 
   if (!response.ok) {
     await observeCopilotHttpQuota(response, payload.model)

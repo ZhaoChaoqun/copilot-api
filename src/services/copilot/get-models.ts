@@ -8,17 +8,37 @@ import {
 import { HTTPError } from "~/lib/http/error"
 import { state, type State } from "@copilot-api/runtime/state"
 import type { ModelsResponse } from "@copilot-api/core/types/models"
+import {
+  isCopilotAuthRetryStatus,
+  refreshCopilotRequestToken,
+} from "~/services/copilot/runtime"
 
 export const getModels = async (
   runtime: State = state,
   signal?: AbortSignal,
+  options: { allowAuthRefresh?: boolean } = {},
 ) => {
-  const url = `${copilotBaseUrl(runtime)}/models`
-  consola.info(`Fetching models from ${url}`)
-  const response = await fetch(url, {
-    headers: copilotModelsHeaders(runtime),
-    signal,
-  })
+  const send = (activeRuntime: State) => {
+    const url = `${copilotBaseUrl(activeRuntime)}/models`
+    consola.info(`Fetching models from ${url}`)
+    return fetch(url, {
+      headers: copilotModelsHeaders(activeRuntime),
+      signal,
+    })
+  }
+
+  let response = await send(runtime)
+  if (
+    !response.ok
+    && options.allowAuthRefresh !== false
+    && isCopilotAuthRetryStatus(response.status)
+  ) {
+    const refreshed = await refreshCopilotRequestToken(runtime, { signal })
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {})
+      response = await send(refreshed)
+    }
+  }
 
   if (!response.ok) {
     const errorText = await response.clone().text()

@@ -29,7 +29,9 @@ import {
   prepareCopilotChatAttachments,
 } from "~/services/copilot/chat-attachments"
 import {
+  isCopilotAuthRetryStatus,
   observeCopilotHttpQuota,
+  refreshCopilotRequestToken,
   resolveCopilotRequestRuntime,
 } from "~/services/copilot/runtime"
 import { fetchUpstreamWithLifecycle } from "~/services/upstream-http"
@@ -99,29 +101,38 @@ export const createChatCompletions = async (
     }
   }
 
-  // Build headers and add x-initiator
-  const headers: Record<string, string> = {
-    ...copilotHeaders(runtime, options.requestId, enableVision),
-    "x-initiator": isAgentCall ? "agent" : "user",
+  const buildTarget = (activeRuntime: typeof runtime) => {
+    const targetHeaders: Record<string, string> = {
+      ...copilotHeaders(activeRuntime, options.requestId, enableVision),
+      "x-initiator": isAgentCall ? "agent" : "user",
+    }
+    prepareInteractionHeaders(
+      options.sessionId,
+      Boolean(options.subagentMarker),
+      targetHeaders,
+    )
+    prepareForCompact(targetHeaders, options.compactType)
+    return {
+      headers: targetHeaders,
+      url: `${copilotBaseUrl(activeRuntime)}/chat/completions`,
+    }
   }
 
-  prepareInteractionHeaders(
-    options.sessionId,
-    Boolean(options.subagentMarker),
-    headers,
-  )
-
-  prepareForCompact(headers, options.compactType)
+  let activeRuntime = runtime
+  let target = buildTarget(activeRuntime)
 
   consola.log(`<-- model: ${payload.model}`)
 
   setPluginRequestActualModel(payload.model)
-  const send = (requestBody: string) =>
+  const send = (
+    requestBody: string,
+    requestTarget: { headers: Record<string, string>; url: string },
+  ) =>
     fetchUpstreamWithLifecycle(
-      `${baseUrl}/chat/completions`,
+      requestTarget.url,
       {
         method: "POST",
-        headers,
+        headers: requestTarget.headers,
         body: requestBody,
       },
       {
@@ -130,7 +141,18 @@ export const createChatCompletions = async (
         streamInactivityTimeoutMs: transportConfig.streamInactivityTimeoutMs,
       },
     )
-  let response = await send(body)
+  let response = await send(body, target)
+  if (!response.ok && isCopilotAuthRetryStatus(response.status)) {
+    const refreshed = await refreshCopilotRequestToken(activeRuntime, {
+      signal: options.clientSignal,
+    })
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {})
+      activeRuntime = refreshed
+      target = buildTarget(activeRuntime)
+      response = await send(body, target)
+    }
+  }
   if (await discardRejectedCopilotChatAttachments(response, prepared)) {
     const retryBody = (await prepareAttachments())?.body ?? getOriginalBody()
     if (
@@ -139,7 +161,7 @@ export const createChatCompletions = async (
         || Buffer.byteLength(retryBody) <= bodyLimitBytes)
     ) {
       await response.body?.cancel().catch(() => {})
-      response = await send(retryBody)
+      response = await send(retryBody, target)
     }
   }
 
